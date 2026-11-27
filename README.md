@@ -107,5 +107,5 @@ folder's README and `docs/`; `STATUS.md` has the test results for both versions.
 
 ## Development
 
-Developed with AI assistance (Claude). Every change was reviewed and tested on a dedicated test server
+Developed with AI assistance (Claude Opus 5.5 and Codex GPT 6.2 Sol). Every change was reviewed and tested on a dedicated test server
 before going live.
