@@ -1,5 +1,7 @@
 #include "Database.h"
 
+#include <utility>
+
 void Database::Start(const DbSettings& settings)
 {
     backend_ = settings.use_mysql ? MakeMysqlBackend(settings) : MakeSqliteBackend(settings);
@@ -105,22 +107,26 @@ void Database::Upsert(const std::string& eos_id, const std::string& name, const 
 void Database::Fetch(const std::string& eos_id, const std::string& name,
                      std::function<void(bool, std::optional<ColorTemplate>, std::string)> done)
 {
-    Enqueue([this, eos_id, name, done]() -> Continuation {
+    Enqueue([this, eos_id, name, done = std::move(done)]() mutable -> Continuation {
         std::string error;
         std::optional<ColorTemplate> tpl;
         const bool ok = backend_->Fetch(eos_id, name, tpl, error);
-        return [done, ok, tpl, error] { done(ok, tpl, error); };
+        return [done = std::move(done), ok, tpl = std::move(tpl), error = std::move(error)]() mutable {
+            done(ok, std::move(tpl), std::move(error));
+        };
     });
 }
 
 void Database::List(const std::string& eos_id,
                     std::function<void(bool, std::vector<TemplateEntry>, std::string)> done)
 {
-    Enqueue([this, eos_id, done]() -> Continuation {
+    Enqueue([this, eos_id, done = std::move(done)]() mutable -> Continuation {
         std::string error;
         std::vector<TemplateEntry> entries;
         const bool ok = backend_->List(eos_id, entries, error);
-        return [done, ok, entries = std::move(entries), error] { done(ok, entries, error); };
+        return [done = std::move(done), ok, entries = std::move(entries), error = std::move(error)]() mutable {
+            done(ok, std::move(entries), std::move(error));
+        };
     });
 }
 

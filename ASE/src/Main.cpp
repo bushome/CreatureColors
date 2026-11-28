@@ -14,6 +14,7 @@
 #include <chrono>
 #include <filesystem>
 #include <sstream>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -387,6 +388,8 @@ namespace
             TArray<AActor*> actors = ArkApi::GetApiUtils().GetAllActorsInRange(
                 ArkApi::IApiUtils::GetPosition(player), radius, EServerOctreeGroup::DINOPAWNS_TAMED);
 
+            // Blueprint paths come from the class. Reuse each comparison for this command.
+            std::unordered_map<const UClass*, bool> species_matches;
             int applied = 0;
             int skipped = 0;
             for (AActor* actor : actors)
@@ -398,7 +401,10 @@ namespace
                 if (dino->IsDead() || !DinoColors::IsOwnedBy(dino, player))
                     continue; // other tribes' creatures are ignored and not counted
 
-                if (DinoColors::GetSpecies(dino) != tpl->species)
+                const auto [match, first_of_class] = species_matches.try_emplace(dino->ClassField(), false);
+                if (first_of_class)
+                    match->second = DinoColors::GetSpecies(dino) == tpl->species;
+                if (!match->second)
                 {
                     ++skipped;
                     continue;
@@ -449,7 +455,7 @@ namespace
     }
 
     // Case-insensitive "natural" order, so name_2 sorts before name_10.
-    bool NaturalLess(const std::string& a, const std::string& b)
+    bool NaturalLess(std::string_view a, std::string_view b)
     {
         size_t i = 0, j = 0;
         while (i < a.size() && j < b.size())
@@ -490,64 +496,93 @@ namespace
             });
     }
 
-    struct ListLine
+    struct ListItem
     {
-        std::string text;
-        size_t names = 0;
+        const TemplateEntry* entry; // parallel: full path, for sorting ties
+        std::string_view label;
+        std::string_view lower_label;
+    };
+
+    struct PackedList
+    {
+        std::vector<std::string> lines;
+        size_t hidden = 0;
     };
 
     // Greedy packing: keep adding names to the current line until the next one would push it past the
     // budget, then start a new line. A line always takes at least one name, so a long name can't stall it.
     // With show_species, each line restates the species it starts in ("Rex: a, b | Raptor: c").
-    std::vector<ListLine> PackList(const std::vector<std::pair<std::string, std::string>>& items, // (label, name)
-        bool show_species, size_t first_budget, size_t budget)
+    PackedList PackList(const std::vector<ListItem>& items, // (label, name)
+                        const std::vector<size_t>& order, bool show_species,
+                        size_t first_budget, size_t budget, size_t max_lines)
     {
-        std::vector<ListLine> lines(1);
-        std::string line_species;
-
-        for (const auto& [label, name] : items)
+        PackedList packed;
+        if (max_lines == 0)
         {
-            ListLine& cur = lines.back();
-            const size_t limit = lines.size() == 1 ? first_budget : budget;
+            packed.hidden = order.size();
+            return packed;
+        }
 
-            auto piece_for = [&](bool line_empty) {
-                if (!show_species)
-                    return (line_empty ? std::string() : std::string(", ")) + name;
-                if (!line_empty && label == line_species)
-                    return ", " + name;
-                return (line_empty ? std::string() : std::string(" | ")) + label + ": " + name;
-                };
-
-            std::string piece = piece_for(cur.text.empty());
-            if (!cur.text.empty() && cur.text.size() + piece.size() > limit)
+        packed.lines.emplace_back();
+        std::string_view line_species;
+        for (size_t pos = 0; pos < order.size(); ++pos)
+        {
+            const auto& item = items[order[pos]];
+            const std::string& name = item.entry->name;
+            const bool line_empty = packed.lines.back().empty();
+            const size_t limit = packed.lines.size() == 1 ? first_budget : budget;
+            bool starts_species = show_species && (line_empty || item.label != line_species);
+            std::string_view separator = line_empty ? "" : starts_species ? " | " : ", ";
+            const size_t extra = separator.size() + name.size() + (starts_species ? item.label.size() + 2 : 0);
+            if (!line_empty && packed.lines.back().size() + extra > limit)
             {
-                lines.push_back({});
-                piece = piece_for(true);
+                if (packed.lines.size() == max_lines)
+                {
+                    packed.hidden = order.size() - pos;
+                    break;
+                }
+                packed.lines.emplace_back();
+                separator = {};
+                starts_species = show_species;
             }
 
-            lines.back().text += piece;
-            lines.back().names += 1;
-            line_species = label;
+            std::string& line = packed.lines.back();
+            line.append(separator);
+            if (starts_species)
+                line.append(item.label).append(": ");
+            line.append(name);
+            line_species = item.label;
         }
-        return lines;
+        return packed;
     }
 
     void SendList(AShooterPlayerController* player, const std::vector<TemplateEntry>& entries,
         const std::string& aimed_species, const std::string& filter)
     {
         // Pick the rows to show.
-        std::vector<std::pair<std::string, std::string>> items; // (label, name)
-        std::vector<std::string> species_of;                     // parallel: full path, for sorting ties
-        const std::string filter_lower = ToLower(filter);
-        for (const TemplateEntry& e : entries)
+        struct SpeciesLabelEntry
         {
-            const std::string label = SpeciesLabel(e.species);
-            if (!aimed_species.empty() && e.species != aimed_species)
+            std::string label;
+            std::string lower_label;
+        };
+        std::unordered_map<std::string_view, SpeciesLabelEntry> labels;
+        std::vector<ListItem> items; // (label, name)
+        // The label cache owns the strings the list items refer to.
+        const std::string filter_lower = ToLower(filter);
+        for (const TemplateEntry& entry : entries)
+        {
+            if (!aimed_species.empty() && entry.species != aimed_species)
                 continue;
-            if (!filter.empty() && ToLower(label).find(filter_lower) == std::string::npos)
+            const auto [cached, first_of_species] = labels.try_emplace(entry.species);
+            SpeciesLabelEntry& species = cached->second;
+            if (first_of_species)
+            {
+                species.label = SpeciesLabel(entry.species);
+                species.lower_label = ToLower(species.label);
+            }
+            if (!filter_lower.empty() && species.lower_label.find(filter_lower) == std::string::npos)
                 continue;
-            items.emplace_back(label, e.name);
-            species_of.push_back(e.species);
+            items.push_back({ &entry, species.label, species.lower_label });
         }
 
         if (items.empty())
@@ -566,26 +601,23 @@ namespace
         for (size_t i = 0; i < order.size(); ++i)
             order[i] = i;
         std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
-            const std::string la = ToLower(items[a].first), lb = ToLower(items[b].first);
-            if (la != lb)
-                return la < lb;
-            if (species_of[a] != species_of[b])
-                return species_of[a] < species_of[b];
-            return NaturalLess(items[a].second, items[b].second);
-            });
-        std::vector<std::pair<std::string, std::string>> sorted;
-        sorted.reserve(items.size());
-        for (size_t i : order)
-            sorted.push_back(items[i]);
+            const ListItem& left = items[a];
+            const ListItem& right = items[b];
+            if (left.lower_label != right.lower_label)
+                return left.lower_label < right.lower_label;
+            if (left.entry->species != right.entry->species)
+                return left.entry->species < right.entry->species;
+            return NaturalLess(left.entry->name, right.entry->name);
+        });
 
         // Header for the first message. Its length (with an empty body) comes out of line 1's budget.
-        const std::string count = std::to_string(sorted.size());
+        const std::string count = std::to_string(items.size());
         std::string header_key;
         std::vector<std::string> header_args;
         if (!aimed_species.empty())
         {
             header_key = "TemplateListSpecies";
-            header_args = { SpeciesLabel(aimed_species), count };
+            header_args = { std::string(items.front().label), count };
         }
         else if (!filter.empty())
         {
@@ -610,27 +642,20 @@ namespace
 
         // A single species (aimed) doesn't need species labels on every line.
         const bool show_species = aimed_species.empty();
-        std::vector<ListLine> lines = PackList(sorted, show_species, first_budget, budget);
-
-        size_t hidden = 0;
-        if (lines.size() > g_config.list_max_lines)
-        {
-            for (size_t i = g_config.list_max_lines; i < lines.size(); ++i)
-                hidden += lines[i].names;
-            lines.resize(g_config.list_max_lines);
-        }
+        const PackedList packed = PackList(items, order, show_species, first_budget, budget, g_config.list_max_lines);
+        const auto& lines = packed.lines;
 
         const std::string total = std::to_string(lines.size());
         for (size_t i = 0; i < lines.size(); ++i)
         {
-            std::string text = i == 0 ? with_body(lines[i].text) : lines[i].text;
+            std::string text = i == 0 ? with_body(lines[i]) : lines[i];
             if (lines.size() > 1)
                 text += " " + Format(g_config.Msg("ListPage"), { std::to_string(i + 1), total });
             SendText(player, kInfo, text);
         }
 
-        if (hidden > 0)
-            Send(player, kInfo, "TemplateListMore", { std::to_string(hidden) });
+        if (packed.hidden > 0)
+            Send(player, kInfo, "TemplateListMore", { std::to_string(packed.hidden) });
     }
 
     void CmdListTemplates(AShooterPlayerController* pc, FString* message, EChatSendMode::Type)
