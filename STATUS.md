@@ -30,7 +30,7 @@
 - Second player check dropped by the owner (individual perk; tribes never added to permission groups).
 
 ## ASE version: verified on the test server and deployed to live (2026-10-14)
-Source in `ase/` (project) / `CreatureColors-ASE`. ArkServerApi 3.56 (`ArkServerApi/AseApi`, main = 3.56 + header-only additions), bundled Permissions plugin.
+Source in `ase/` (project) / `CreatureColors-ASE`. AseApi 3.56, Aquatica build (`bushome/AseApi`), bundled Permissions plugin.
 Carried over: all commands incl. `/listcrt` filters + paging and `/delcrt`, `/y`/`/n`, list-or-string `Permission`, `UseMysql` MariaDB/SQLite, plain + commented configs, radius validation, plugin-folder assembly, delay-loaded Permissions.dll.
 ASE-specific:
 - Owner key `steam_id BIGINT UNSIGNED` (SQLite INTEGER). ASE machine has its own MariaDB, same defaults (`creaturecolors` / `creaturecolors_templates`).

@@ -21,8 +21,8 @@ Valid color IDs are 1-100 and 128-254. Regions a species doesn't use (including 
 
 **Shared API checkout (optional):** the project builds against `extern\AsaApi` by default. To build several plugins against one shared AsaApi checkout instead, set the MSBuild property `AsaApiDir` to that folder, for example in a `Directory.Build.props` placed above the repo; the submodule then doesn't need to be checked out.
 
-1. Clone with the AsaApi submodule: `git submodule add https://github.com/ArkServerApi/AsaApi.git extern/AsaApi` (or `git submodule update --init` if you cloned a repo that already has it).
-2. Put `AsaApi.lib` in `extern\AsaApi\out_lib\` (from the AsaApi release matching the submodule, or build `extern\AsaApi\AsaApi.sln`).
+1. Clone with the AsaApi submodule: `git submodule add https://github.com/bushome/AsaApi.git extern/AsaApi` (or `git submodule update --init` if you cloned a repo that already has it).
+2. Put `AsaApi.lib` in `extern\AsaApi\out_lib\` (from the [AsaApi release](https://github.com/bushome/AsaApi/releases) matching the submodule, or build `extern\AsaApi\AsaApi.sln`).
 3. Nothing from Permissions is needed to build: `src\PermissionsApi.h` looks `IsPlayerHasPermission` up in the loaded
    `Permissions.dll` at runtime.
 4. Make sure Visual Studio has vcpkg integrated (`vcpkg integrate install`). The manifest pulls `libmariadb`, `sqlite3` and `fmt` and links them statically.
