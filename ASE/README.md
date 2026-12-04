@@ -21,7 +21,7 @@ Valid color IDs are 1-100 and 201-226. Color 227, which some mutated creatures c
 
 **Shared API checkout (optional):** the project builds against `extern\AseApi` by default. To build several plugins against one shared AseApi checkout instead, set the MSBuild property `AseApiDir` to that folder, for example in a `Directory.Build.props` placed above the repo; the submodule then doesn't need to be checked out.
 
-1. Put the AseApi source in `extern\AseApi`: `git clone https://github.com/bushome/AseApi.git extern/AseApi`. Its `out_lib\ArkApi.lib` is used as is; you don't build the API. (The fork's `main` branch is AseApi 3.56 for the Aquatica build.)
+1. Put the AseApi source in `extern\AseApi`: `git clone https://github.com/bushome/AseApi-Aquatica.git extern/AseApi`. Its `out_lib\ArkApi.lib` is used as is; you don't build the API. (The fork's `main` branch is AseApi 3.56 for the Aquatica build.)
 2. Nothing from Permissions is needed to build: `src\PermissionsApi.h` looks its functions up in the loaded `Permissions.dll`
    at runtime.
 3. Make sure Visual Studio has vcpkg integrated (`vcpkg integrate install`). The manifest pulls `libmariadb` and `sqlite3` and links them statically. fmt isn't needed: ArkServerApi bundles its own.

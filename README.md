@@ -23,7 +23,7 @@ Access is an individual perk gated by a Permissions permission; templates are st
 | Folder | Game | Server API (submodule) | Player key |
 |---|---|---|---|
 | [`ASA`](ASA/README.md) | ARK: Survival Ascended | [AsaApi](https://github.com/bushome/AsaApi) at `ASA/extern/AsaApi` | EOS ID |
-| [`ASE`](ASE/README.md) | ARK: Survival Evolved | [AseApi, Aquatica build](https://github.com/bushome/AseApi) at `ASE/extern/AseApi` | SteamID64 |
+| [`ASE`](ASE/README.md) | ARK: Survival Evolved | [AseApi, Aquatica build](https://github.com/bushome/AseApi-Aquatica) at `ASE/extern/AseApi` | SteamID64 |
 
 ## Commands
 
