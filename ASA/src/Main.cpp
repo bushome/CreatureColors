@@ -754,6 +754,9 @@ namespace
 
 extern "C" __declspec(dllexport) void Plugin_Init()
 {
+    if (g_db_started)
+        return;
+
     Log::Get().Init("CreatureColors");
 
     std::string error;

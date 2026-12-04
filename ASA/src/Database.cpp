@@ -1,9 +1,13 @@
 #include "Database.h"
 
+#include <stdexcept>
 #include <utility>
 
 void Database::Start(const DbSettings& settings)
 {
+    if (worker_.joinable())
+        throw std::logic_error("CreatureColors database worker is already running");
+
     backend_ = settings.use_mysql ? MakeMysqlBackend(settings) : MakeSqliteBackend(settings);
     stopping_ = false;
     worker_ = std::thread(&Database::WorkerLoop, this);
@@ -14,6 +18,7 @@ void Database::Stop()
     {
         std::lock_guard<std::mutex> lock(work_mutex_);
         stopping_ = true;
+        work_.clear();
     }
     work_cv_.notify_all();
     if (worker_.joinable())
