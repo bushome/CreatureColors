@@ -1,12 +1,20 @@
 #include "Database.h"
 
+#include <cstdio>
+#include <exception>
+#include <stdexcept>
 #include <utility>
 
 void Database::Start(const DbSettings& settings)
 {
-    backend_ = settings.use_mysql ? MakeMysqlBackend(settings) : MakeSqliteBackend(settings);
-    stopping_ = false;
+    std::lock_guard<std::mutex> lock(work_mutex_);
+    if (worker_.joinable())
+        throw std::logic_error("CreatureColors database worker is already running");
+
+    auto backend = settings.use_mysql ? MakeMysqlBackend(settings) : MakeSqliteBackend(settings);
     worker_ = std::thread(&Database::WorkerLoop, this);
+    backend_ = std::move(backend);
+    stopping_ = false;
 }
 
 void Database::Stop()
@@ -14,6 +22,7 @@ void Database::Stop()
     {
         std::lock_guard<std::mutex> lock(work_mutex_);
         stopping_ = true;
+        work_.clear();
     }
     work_cv_.notify_all();
     if (worker_.joinable())
@@ -66,77 +75,100 @@ void Database::WorkerLoop()
             work_.pop_front();
         }
 
-        Continuation cont = job();
-        if (cont)
+        try
         {
-            std::lock_guard<std::mutex> lock(done_mutex_);
-            done_.push_back(std::move(cont));
+            Continuation cont;
+            try
+            {
+                cont = job.run();
+            }
+            catch (const std::exception& error)
+            {
+                cont = [failed = std::move(job.failed), message = std::string(error.what())]() mutable
+                {
+                    failed(std::move(message));
+                };
+            }
+            catch (...)
+            {
+                cont = [failed = std::move(job.failed)] { failed("Database operation failed"); };
+            }
+
+            if (cont)
+            {
+                std::lock_guard<std::mutex> lock(done_mutex_);
+                done_.push_back(std::move(cont));
+            }
+        }
+        catch (...)
+        {
+            std::fputs("CreatureColors could not queue a database completion\n", stderr);
         }
     }
 }
 
 void Database::EnsureTable(std::function<void(bool, std::string)> done)
 {
-    Enqueue([this, done]() -> Continuation {
+    Enqueue({[this, done]() -> Continuation {
         std::string error;
         const bool ok = backend_->EnsureTable(error);
         return [done, ok, error] { done(ok, error); };
-    });
+    }, [done](std::string error) { done(false, std::move(error)); }});
 }
 
 void Database::InsertIfAbsent(uint64_t steam_id, const std::string& name, const ColorTemplate& tpl,
                               std::function<void(InsertResult, std::string)> done)
 {
-    Enqueue([this, steam_id, name, tpl, done]() -> Continuation {
+    Enqueue({[this, steam_id, name, tpl, done]() -> Continuation {
         std::string error;
         const InsertResult result = backend_->InsertIfAbsent(steam_id, name, tpl, error);
         return [done, result, error] { done(result, error); };
-    });
+    }, [done](std::string error) { done(InsertResult::Error, std::move(error)); }});
 }
 
 void Database::Upsert(uint64_t steam_id, const std::string& name, const ColorTemplate& tpl,
                       std::function<void(bool, std::string)> done)
 {
-    Enqueue([this, steam_id, name, tpl, done]() -> Continuation {
+    Enqueue({[this, steam_id, name, tpl, done]() -> Continuation {
         std::string error;
         const bool ok = backend_->Upsert(steam_id, name, tpl, error);
         return [done, ok, error] { done(ok, error); };
-    });
+    }, [done](std::string error) { done(false, std::move(error)); }});
 }
 
 void Database::Fetch(uint64_t steam_id, const std::string& name,
                      std::function<void(bool, std::optional<ColorTemplate>, std::string)> done)
 {
-    Enqueue([this, steam_id, name, done = std::move(done)]() mutable -> Continuation {
+    Enqueue({[this, steam_id, name, done]() mutable -> Continuation {
         std::string error;
         std::optional<ColorTemplate> tpl;
         const bool ok = backend_->Fetch(steam_id, name, tpl, error);
         return [done = std::move(done), ok, tpl = std::move(tpl), error = std::move(error)]() mutable {
             done(ok, std::move(tpl), std::move(error));
         };
-    });
+    }, [done](std::string error) { done(false, std::nullopt, std::move(error)); }});
 }
 
 void Database::List(uint64_t steam_id,
                     std::function<void(bool, std::vector<TemplateEntry>, std::string)> done)
 {
-    Enqueue([this, steam_id, done = std::move(done)]() mutable -> Continuation {
+    Enqueue({[this, steam_id, done]() mutable -> Continuation {
         std::string error;
         std::vector<TemplateEntry> entries;
         const bool ok = backend_->List(steam_id, entries, error);
         return [done = std::move(done), ok, entries = std::move(entries), error = std::move(error)]() mutable {
             done(ok, std::move(entries), std::move(error));
         };
-    });
+    }, [done](std::string error) { done(false, {}, std::move(error)); }});
 }
 
 void Database::Delete(uint64_t steam_id, const std::string& name,
                       std::function<void(bool, bool, std::string)> done)
 {
-    Enqueue([this, steam_id, name, done]() -> Continuation {
+    Enqueue({[this, steam_id, name, done]() -> Continuation {
         std::string error;
         bool deleted = false;
         const bool ok = backend_->Delete(steam_id, name, deleted, error);
         return [done, ok, deleted, error] { done(ok, deleted, error); };
-    });
+    }, [done](std::string error) { done(false, false, std::move(error)); }});
 }

@@ -81,6 +81,8 @@ std::unique_ptr<IBackend> MakeSqliteBackend(const DbSettings& settings);
 class Database
 {
 public:
+    // Start, Stop and Pump run on the game thread.
+    ~Database() { Stop(); }
     void Start(const DbSettings& settings);
     void Stop();
 
@@ -108,7 +110,11 @@ public:
 
 private:
     using Continuation = std::function<void()>;
-    using Work = std::function<Continuation()>;
+    struct Work
+    {
+        std::function<Continuation()> run;
+        std::function<void(std::string)> failed;
+    };
 
     void Enqueue(Work work);
     void WorkerLoop();
@@ -118,7 +124,7 @@ private:
     std::mutex work_mutex_;
     std::condition_variable work_cv_;
     std::deque<Work> work_;
-    bool stopping_ = false;
+    bool stopping_ = true;
 
     std::mutex done_mutex_;
     std::deque<Continuation> done_;

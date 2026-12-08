@@ -780,8 +780,11 @@ namespace
     }
 }
 
-extern "C" __declspec(dllexport) void Plugin_Init()
+static void InitPlugin()
 {
+    if (g_db_started)
+        return;
+
     Log::Get().Init("CreatureColors");
 
     std::string error;
@@ -802,36 +805,50 @@ extern "C" __declspec(dllexport) void Plugin_Init()
     db.table = g_config.table;
 
     g_db.Start(db);
-    g_db_started = true;
+    try
+    {
+        const std::string where = g_config.use_mysql
+            ? "MariaDB database `" + g_config.database + "` on " + g_config.host
+            : "SQLite file " + db.sqlite_path;
 
-    const std::string where = g_config.use_mysql
-        ? "MariaDB database `" + g_config.database + "` on " + g_config.host
-        : "SQLite file " + db.sqlite_path;
+        g_db.EnsureTable([where](bool ok, std::string err) {
+            if (ok)
+                Log::GetLog()->info("CreatureColors: table `{}` ready in {}.", g_config.table, where);
+            else
+                Log::GetLog()->error("CreatureColors: couldn't create table `{}` in {}: {}", g_config.table, where, err);
+            });
 
-    g_db.EnsureTable([where](bool ok, std::string err) {
-        if (ok)
-            Log::GetLog()->info("CreatureColors: table `{}` ready in {}.", g_config.table, where);
-        else
-            Log::GetLog()->error("CreatureColors: couldn't create table `{}` in {}: {}", g_config.table, where, err);
-        });
+        auto& commands = ArkApi::GetCommands();
+        commands.AddChatCommand(FString(g_config.cmd_set_region), &CmdSetRegion);
+        commands.AddChatCommand(FString(g_config.cmd_save_template), &CmdSaveTemplate);
+        commands.AddChatCommand(FString(g_config.cmd_apply_aoe), &CmdApplyAoe);
+        commands.AddChatCommand(FString(g_config.cmd_confirm_yes), &CmdConfirmYes);
+        commands.AddChatCommand(FString(g_config.cmd_confirm_no), &CmdConfirmNo);
+        commands.AddChatCommand(FString(g_config.cmd_list_templates), &CmdListTemplates);
+        commands.AddChatCommand(FString(g_config.cmd_delete_template), &CmdDeleteTemplate);
+        commands.AddOnTickCallback(kTickCallbackId, &OnTick);
 
-    auto& commands = ArkApi::GetCommands();
-    commands.AddChatCommand(FString(g_config.cmd_set_region), &CmdSetRegion);
-    commands.AddChatCommand(FString(g_config.cmd_save_template), &CmdSaveTemplate);
-    commands.AddChatCommand(FString(g_config.cmd_apply_aoe), &CmdApplyAoe);
-    commands.AddChatCommand(FString(g_config.cmd_confirm_yes), &CmdConfirmYes);
-    commands.AddChatCommand(FString(g_config.cmd_confirm_no), &CmdConfirmNo);
-    commands.AddChatCommand(FString(g_config.cmd_list_templates), &CmdListTemplates);
-    commands.AddChatCommand(FString(g_config.cmd_delete_template), &CmdDeleteTemplate);
-    commands.AddOnTickCallback(kTickCallbackId, &OnTick);
+        Log::GetLog()->info("CreatureColors: loaded.");
+        g_db_started = true;
+    }
+    catch (...)
+    {
+        g_db.Stop();
+        throw;
+    }
+}
 
-    Log::GetLog()->info("CreatureColors: loaded.");
+extern "C" __declspec(dllexport) void Plugin_Init()
+{
+    InitPlugin();
 }
 
 extern "C" __declspec(dllexport) void Plugin_Unload()
 {
     if (!g_db_started)
         return;
+
+    g_db.Stop();
 
     auto& commands = ArkApi::GetCommands();
     commands.RemoveChatCommand(FString(g_config.cmd_set_region));
@@ -843,7 +860,6 @@ extern "C" __declspec(dllexport) void Plugin_Unload()
     commands.RemoveChatCommand(FString(g_config.cmd_delete_template));
     commands.RemoveOnTickCallback(kTickCallbackId);
 
-    g_db.Stop();
     g_pending.clear();
     g_db_started = false;
 }

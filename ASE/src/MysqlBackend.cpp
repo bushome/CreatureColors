@@ -1,5 +1,6 @@
 // MariaDB / MySQL storage (UseMysql = true).
 
+#include <memory>
 #include "Database.h"
 
 #include <algorithm>
@@ -16,34 +17,34 @@ namespace
 
         explicit Connection(const DbSettings& s)
         {
-            handle = mysql_init(nullptr);
-            if (!handle)
+            std::unique_ptr<MYSQL, decltype(&mysql_close)> connection(mysql_init(nullptr), mysql_close);
+            if (!connection)
             {
                 error = "mysql_init failed";
                 return;
             }
 
             unsigned int timeout = 5;
-            mysql_options(handle, MYSQL_OPT_CONNECT_TIMEOUT, &timeout);
-            mysql_options(handle, MYSQL_OPT_READ_TIMEOUT, &timeout);
-            mysql_options(handle, MYSQL_OPT_WRITE_TIMEOUT, &timeout);
-            mysql_options(handle, MYSQL_SET_CHARSET_NAME, "utf8mb4");
+            mysql_options(connection.get(), MYSQL_OPT_CONNECT_TIMEOUT, &timeout);
+            mysql_options(connection.get(), MYSQL_OPT_READ_TIMEOUT, &timeout);
+            mysql_options(connection.get(), MYSQL_OPT_WRITE_TIMEOUT, &timeout);
+            mysql_options(connection.get(), MYSQL_SET_CHARSET_NAME, "utf8mb4");
 
             // Connector/C 3.4+ requires TLS and verifies the server certificate by default, which fails
             // against a MariaDB server without TLS ("SSL is required, but the server does not support it").
             // Keep the plain connection CreatureColors has always used (same as Connector/C 3.3).
             my_bool enforce = 0;
             my_bool verify = 0;
-            mysql_optionsv(handle, MYSQL_OPT_SSL_ENFORCE, &enforce);
-            mysql_optionsv(handle, MYSQL_OPT_SSL_VERIFY_SERVER_CERT, &verify);
+            mysql_optionsv(connection.get(), MYSQL_OPT_SSL_ENFORCE, &enforce);
+            mysql_optionsv(connection.get(), MYSQL_OPT_SSL_VERIFY_SERVER_CERT, &verify);
 
-            if (!mysql_real_connect(handle, s.host.c_str(), s.user.c_str(), s.password.c_str(),
+            if (!mysql_real_connect(connection.get(), s.host.c_str(), s.user.c_str(), s.password.c_str(),
                                     s.database.c_str(), s.port, nullptr, 0))
             {
-                error = mysql_error(handle);
-                mysql_close(handle);
-                handle = nullptr;
+                error = mysql_error(connection.get());
+                return;
             }
+            handle = connection.release();
         }
 
         ~Connection()

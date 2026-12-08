@@ -1,5 +1,6 @@
 // Local SQLite storage (UseMysql = false). The database file lives in the plugin folder.
 
+#include <memory>
 #include "Database.h"
 
 #include <filesystem>
@@ -25,16 +26,18 @@ namespace
                 return;
             }
 
-            if (sqlite3_open_v2(path.c_str(), &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr) != SQLITE_OK)
+            sqlite3* opened = nullptr;
+            const int status = sqlite3_open_v2(path.c_str(), &opened, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr);
+            std::unique_ptr<sqlite3, decltype(&sqlite3_close)> connection(opened, sqlite3_close);
+            if (status != SQLITE_OK)
             {
-                error = handle ? sqlite3_errmsg(handle) : "sqlite3_open_v2 failed";
-                sqlite3_close(handle);
-                handle = nullptr;
+                error = connection ? sqlite3_errmsg(connection.get()) : "sqlite3_open_v2 failed";
                 return;
             }
 
             // Wait instead of failing if another connection briefly holds the write lock.
-            sqlite3_busy_timeout(handle, 5000);
+            sqlite3_busy_timeout(connection.get(), 5000);
+            handle = connection.release();
         }
 
         ~Db()
