@@ -12,17 +12,19 @@ void Database::Start(const DbSettings& settings)
         throw std::logic_error("CreatureColors database worker is already running");
 
     auto backend = settings.use_mysql ? MakeMysqlBackend(settings) : MakeSqliteBackend(settings);
-    worker_ = std::thread(&Database::WorkerLoop, this);
+    worker_ = std::jthread(&Database::WorkerLoop, this);
     backend_ = std::move(backend);
     stopping_ = false;
 }
 
+// Runs the work already queued (template saves, overwrites, deletes) before the worker exits, so a command
+// sent just before an unload or hot reload still lands. Nothing new is accepted once stopping. Completions
+// are not delivered after Stop: the write is kept, the chat reply is dropped.
 void Database::Stop()
 {
     {
         std::lock_guard<std::mutex> lock(work_mutex_);
         stopping_ = true;
-        work_.clear();
     }
     work_cv_.notify_all();
     if (worker_.joinable())
@@ -69,8 +71,8 @@ void Database::WorkerLoop()
         {
             std::unique_lock<std::mutex> lock(work_mutex_);
             work_cv_.wait(lock, [this] { return stopping_ || !work_.empty(); });
-            if (stopping_)
-                break;
+            if (work_.empty())
+                break; // stop requested and the queue is drained
             job = std::move(work_.front());
             work_.pop_front();
         }

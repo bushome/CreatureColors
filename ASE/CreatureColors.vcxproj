@@ -17,6 +17,7 @@
     <ClInclude Include="src\Database.h" />
     <ClInclude Include="src\DinoColors.h" />
     <ClInclude Include="src\PermissionsApi.h" />
+    <ClInclude Include="src\PluginGuards.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="vcpkg.json" />

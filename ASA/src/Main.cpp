@@ -24,6 +24,7 @@
 #include "Database.h"
 #include "DinoColors.h"
 #include "PermissionsApi.h"
+#include "PluginGuards.h"
 
 namespace
 {
@@ -32,6 +33,7 @@ namespace
     Config g_config;
     Database g_db;
     bool g_db_started = false;
+    std::vector<PluginGuards::Registration> g_registrations; // chat commands + tick; cleared in Plugin_Unload
 
     struct PendingOverwrite
     {
@@ -47,7 +49,8 @@ namespace
     const FLinearColor kInfo{1.0f, 0.85f, 0.3f, 1.0f};
     const FLinearColor kError{1.0f, 0.4f, 0.4f, 1.0f};
 
-    const FString kTickCallbackId("CreatureColors.Tick");
+    // A literal, not a global FString: an FString would free game memory during static teardown.
+    constexpr const wchar_t* kTickCallbackId = L"CreatureColors.Tick";
 
     // ---------- helpers ----------
 
@@ -790,15 +793,17 @@ static void InitPlugin()
                 Log::GetLog()->error("CreatureColors: couldn't create table `{}` in {}: {}", g_config.table, where, err);
         });
 
-        auto& commands = AsaApi::GetCommands();
-        commands.AddChatCommand(FString(g_config.cmd_set_region), &CmdSetRegion);
-        commands.AddChatCommand(FString(g_config.cmd_save_template), &CmdSaveTemplate);
-        commands.AddChatCommand(FString(g_config.cmd_apply_aoe), &CmdApplyAoe);
-        commands.AddChatCommand(FString(g_config.cmd_confirm_yes), &CmdConfirmYes);
-        commands.AddChatCommand(FString(g_config.cmd_confirm_no), &CmdConfirmNo);
-        commands.AddChatCommand(FString(g_config.cmd_list_templates), &CmdListTemplates);
-        commands.AddChatCommand(FString(g_config.cmd_delete_template), &CmdDeleteTemplate);
-        commands.AddOnTickCallback(kTickCallbackId, &OnTick);
+        // Built locally: if anything here throws, these are destroyed (and so removed) before the catch runs.
+        std::vector<PluginGuards::Registration> registrations;
+        registrations.push_back(PluginGuards::ChatCommand(FString(g_config.cmd_set_region), &CmdSetRegion));
+        registrations.push_back(PluginGuards::ChatCommand(FString(g_config.cmd_save_template), &CmdSaveTemplate));
+        registrations.push_back(PluginGuards::ChatCommand(FString(g_config.cmd_apply_aoe), &CmdApplyAoe));
+        registrations.push_back(PluginGuards::ChatCommand(FString(g_config.cmd_confirm_yes), &CmdConfirmYes));
+        registrations.push_back(PluginGuards::ChatCommand(FString(g_config.cmd_confirm_no), &CmdConfirmNo));
+        registrations.push_back(PluginGuards::ChatCommand(FString(g_config.cmd_list_templates), &CmdListTemplates));
+        registrations.push_back(PluginGuards::ChatCommand(FString(g_config.cmd_delete_template), &CmdDeleteTemplate));
+        registrations.push_back(PluginGuards::TickCallback(kTickCallbackId, &OnTick));
+        g_registrations = std::move(registrations);
 
         Log::GetLog()->info("CreatureColors: loaded.");
         g_db_started = true;
@@ -820,17 +825,8 @@ extern "C" __declspec(dllexport) void Plugin_Unload()
     if (!g_db_started)
         return;
 
+    g_registrations.clear(); // removes the chat commands and the tick callback first
     g_db.Stop();
-
-    auto& commands = AsaApi::GetCommands();
-    commands.RemoveChatCommand(FString(g_config.cmd_set_region));
-    commands.RemoveChatCommand(FString(g_config.cmd_save_template));
-    commands.RemoveChatCommand(FString(g_config.cmd_apply_aoe));
-    commands.RemoveChatCommand(FString(g_config.cmd_confirm_yes));
-    commands.RemoveChatCommand(FString(g_config.cmd_confirm_no));
-    commands.RemoveChatCommand(FString(g_config.cmd_list_templates));
-    commands.RemoveChatCommand(FString(g_config.cmd_delete_template));
-    commands.RemoveOnTickCallback(kTickCallbackId);
 
     g_pending.clear();
     g_db_started = false;

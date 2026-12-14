@@ -81,7 +81,7 @@ std::unique_ptr<IBackend> MakeSqliteBackend(const DbSettings& settings);
 class Database
 {
 public:
-    // Start, Stop and Pump run on the game thread.
+    // Start, Stop and Pump run on the game thread. Stop finishes the queued work before returning.
     ~Database() { Stop(); }
     void Start(const DbSettings& settings);
     void Stop();
@@ -120,7 +120,7 @@ private:
     void WorkerLoop();
 
     std::unique_ptr<IBackend> backend_;
-    std::thread worker_;
+    std::jthread worker_; // Stop() joins it; destruction joins it too, as a backstop
     std::mutex work_mutex_;
     std::condition_variable work_cv_;
     std::deque<Work> work_;
