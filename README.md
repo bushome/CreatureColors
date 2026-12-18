@@ -105,6 +105,15 @@ backends and the project files differ by API, and the template table is keyed by
 Install, commands, configuration, the optional decay-cleanup triggers and build steps are in each
 folder's README and `docs/`; `STATUS.md` has the test results for both versions.
 
+## ASA 1.3 release
+
+[Download ASA v1.3](https://github.com/bushome/CreatureColors/releases/tag/v1.3) — rebuilt against [AsaApi 3.0](https://github.com/bushome/AsaApi/releases/tag/v3.0). The published ASA ZIP matches the local package by SHA-256; its DLL reports file version `1.3.0.0`, product version `1.3`, and the bundled `PluginInfo.json` reports `1.3`.
+
+- Coordinated ASA build/version update; no new plugin gameplay features are introduced by the version bump. Existing configs and databases should be retained.
+- AsaApi's fork release is 3.0, but the plugin-facing API compatibility value remains 2.11. The plugin's existing minimum API requirement has not been raised by this version bump.
+- The ASE version and its release cycle are separate from this ASA rebuild.
+- Package integrity/version validation is not a substitute for individual live-server regression testing of the rebuilt plugin.
+
 ## Development
 
 Developed with AI assistance (Claude Opus 5.5 and Codex GPT 6.2 Sol). Every change was reviewed and tested on a dedicated test server
