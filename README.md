@@ -118,5 +118,6 @@ folder's README and `docs/`; `STATUS.md` has the test results for both versions.
 
 Developed with AI assistance (Claude Opus 5.5 and Codex GPT 6.2 Sol). Every change was reviewed and tested on a dedicated test server
 before going live.
+Work from 2026-12-21 onward uses Claude Opus 5.6 in place of Opus 5.5.
 
 Coding conventions and the review and testing process: [bushome/standards](https://github.com/bushome/standards).
