@@ -1,9 +1,9 @@
 {
   // ---------------------------------------------------------------------------
   // CreatureColors (ASA) configuration - annotated reference copy.
-  // The plugin reads config.json (same settings, no comments). This file only explains
-  // each setting; edit config.json to change anything.
-  // Changes take effect after the plugin is reloaded or the server restarts.
+  // The plugin reads config.json (same settings). This file only explains each setting;
+  // edit config.json to change anything. Comments are allowed there too.
+  // Changes take effect with CreatureColors.Reload (admin console or RCON).
   // ---------------------------------------------------------------------------
 
   // Where templates are stored.

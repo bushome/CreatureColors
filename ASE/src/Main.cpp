@@ -6,6 +6,8 @@
 //   /y, /n                         answer an overwrite prompt
 //   /listcrt [species]             list your templates (only the aimed creature's species when looking at one)
 //   /delcrt <name>                 delete one of your templates
+//
+// CreatureColors.Reload (admin console, RCON) reads config.json again.
 
 #include <algorithm>
 #include <bit> // ArkServerApi's UE.h uses std::bit_cast without including <bit>
@@ -35,7 +37,14 @@ namespace
     Config g_config;
     Database g_db;
     bool g_db_started = false;
-    std::vector<PluginGuards::Registration> g_registrations; // chat commands + tick; cleared in Plugin_Unload
+    DbSettings g_db_settings; // what g_db was started with
+
+    const char* const kCmdReload = "CreatureColors.Reload";
+
+    // All cleared in Plugin_Unload.
+    std::vector<PluginGuards::Registration> g_reload_commands; // there even when a broken config kept the plugin from starting
+    std::vector<PluginGuards::Registration> g_chat_commands;
+    PluginGuards::Registration g_tick;
 
     struct PendingOverwrite
     {
@@ -781,6 +790,171 @@ namespace
         const std::filesystem::path p(file);
         return p.is_absolute() ? p.string() : (std::filesystem::path(PluginDir()) / p).string();
     }
+
+    DbSettings MakeDbSettings(const Config& config)
+    {
+        DbSettings db;
+        db.use_mysql = config.use_mysql;
+        db.host = config.host;
+        db.port = config.port;
+        db.user = config.user;
+        db.password = config.password;
+        db.database = config.database;
+        db.sqlite_path = SqlitePath(config.sqlite_file);
+        db.table = config.table;
+        return db;
+    }
+
+    void StartDatabase(const DbSettings& db)
+    {
+        g_db.Start(db);
+        g_db_settings = db;
+
+        const std::string where = db.use_mysql
+            ? "MariaDB database `" + db.database + "` on " + db.host
+            : "SQLite file " + db.sqlite_path;
+
+        g_db.EnsureTable([where, table = db.table](bool ok, std::string err) {
+            if (ok)
+                Log::GetLog()->info("CreatureColors: table `{}` ready in {}.", table, where);
+            else
+                Log::GetLog()->error("CreatureColors: couldn't create table `{}` in {}: {} (tried again at the next template command)", table, where, err);
+        });
+    }
+
+    bool SameChatCommands(const Config& a, const Config& b)
+    {
+        return a.cmd_set_region == b.cmd_set_region && a.cmd_save_template == b.cmd_save_template &&
+               a.cmd_apply_aoe == b.cmd_apply_aoe && a.cmd_confirm_yes == b.cmd_confirm_yes &&
+               a.cmd_confirm_no == b.cmd_confirm_no && a.cmd_list_templates == b.cmd_list_templates &&
+               a.cmd_delete_template == b.cmd_delete_template;
+    }
+
+    void RegisterChatCommands()
+    {
+        // The old ones go first: they are removed by name, which could otherwise take out a new one.
+        g_chat_commands.clear();
+
+        // Built locally: if anything here throws, these are destroyed (and so removed).
+        std::vector<PluginGuards::Registration> commands;
+        commands.push_back(PluginGuards::ChatCommand(FString(g_config.cmd_set_region), &CmdSetRegion));
+        commands.push_back(PluginGuards::ChatCommand(FString(g_config.cmd_save_template), &CmdSaveTemplate));
+        commands.push_back(PluginGuards::ChatCommand(FString(g_config.cmd_apply_aoe), &CmdApplyAoe));
+        commands.push_back(PluginGuards::ChatCommand(FString(g_config.cmd_confirm_yes), &CmdConfirmYes));
+        commands.push_back(PluginGuards::ChatCommand(FString(g_config.cmd_confirm_no), &CmdConfirmNo));
+        commands.push_back(PluginGuards::ChatCommand(FString(g_config.cmd_list_templates), &CmdListTemplates));
+        commands.push_back(PluginGuards::ChatCommand(FString(g_config.cmd_delete_template), &CmdDeleteTemplate));
+        g_chat_commands = std::move(commands);
+    }
+
+    // Starts everything with a config that has been read successfully. Cleans up and throws when it can't.
+    void StartPlugin(Config config)
+    {
+        g_config = std::move(config);
+        try
+        {
+            StartDatabase(MakeDbSettings(g_config));
+            RegisterChatCommands();
+            g_tick = PluginGuards::TickCallback(kTickCallbackId, &OnTick);
+        }
+        catch (...)
+        {
+            g_chat_commands.clear();
+            g_db.Stop();
+            throw;
+        }
+        g_db_started = true;
+        Log::GetLog()->info("CreatureColors: loaded.");
+    }
+
+    // ---------- CreatureColors.Reload ----------
+
+    // Returns the reply. When ok is false, the settings in use are still the old ones.
+    std::string ReloadConfig(bool& ok)
+    {
+        ok = false;
+        try
+        {
+            Config config;
+            std::string error;
+            if (!LoadConfig(PluginDir() + "/config.json", config, error))
+                return "Reload failed, " + std::string(g_db_started ? "old settings kept: " : "plugin still not started: ") + error;
+
+            if (!g_db_started)
+            {
+                StartPlugin(std::move(config));
+                ok = true;
+                return "Config loaded, plugin started.";
+            }
+
+            const DbSettings db = MakeDbSettings(config);
+            const bool new_database = !(db == g_db_settings);
+            if (new_database)
+            {
+                // Stopping the worker waits for its running request, up to the connection timeout. Never on the game thread.
+                if (!g_db.Idle())
+                    return "Reload not done, old settings kept: a template request is still running. Try again in a few seconds.";
+
+                g_db.Pump(); // answers that are ready still go out
+                const DbSettings old = g_db_settings;
+                g_db.Stop();
+                try
+                {
+                    StartDatabase(db);
+                }
+                catch (...)
+                {
+                    g_db.Stop();
+                    StartDatabase(old);
+                    throw;
+                }
+                g_pending.clear(); // those prompts were about templates in the old database
+            }
+
+            const bool new_commands = !SameChatCommands(config, g_config);
+            g_config = std::move(config);
+            if (new_commands)
+                RegisterChatCommands();
+
+            ok = true;
+            return std::string("Config reloaded.") + (new_database ? " The template database settings changed; see the log for the result." : "");
+        }
+        catch (const std::exception& e)
+        {
+            return std::string("Reload failed: ") + e.what();
+        }
+        catch (...)
+        {
+            return "Reload failed: unknown error";
+        }
+    }
+
+    std::string RunReload(bool& ok)
+    {
+        std::string text = "CreatureColors: " + ReloadConfig(ok);
+        if (ok)
+            Log::GetLog()->info("{}", text);
+        else
+            Log::GetLog()->error("{}", text);
+        return text;
+    }
+
+    void ConsoleReload(APlayerController* controller, FString*, bool)
+    {
+        auto* player = static_cast<AShooterPlayerController*>(controller);
+        if (!player || !player->bIsAdmin()())
+            return;
+        bool ok = false;
+        const std::string text = RunReload(ok);
+        ArkApi::GetApiUtils().SendServerMessage(player, ok ? kOk : kError, L"{}", ArkApi::Tools::Utf8Decode(text));
+    }
+
+    void RconReload(RCONClientConnection* connection, RCONPacket* packet, UWorld*)
+    {
+        bool ok = false;
+        FString reply(RunReload(ok));
+        connection->SendMessageW(packet->Id, 0, &reply);
+    }
 }
 
 static void InitPlugin()
@@ -790,55 +964,23 @@ static void InitPlugin()
 
     Log::Get().Init("CreatureColors");
 
-    std::string error;
-    if (!LoadConfig(PluginDir() + "/config.json", g_config, error))
-    {
-        Log::GetLog()->error("CreatureColors: {} - plugin not started.", error);
-        return;
-    }
-
-    DbSettings db;
-    db.use_mysql = g_config.use_mysql;
-    db.host = g_config.host;
-    db.port = g_config.port;
-    db.user = g_config.user;
-    db.password = g_config.password;
-    db.database = g_config.database;
-    db.sqlite_path = SqlitePath(g_config.sqlite_file);
-    db.table = g_config.table;
-
-    g_db.Start(db);
     try
     {
-        const std::string where = g_config.use_mysql
-            ? "MariaDB database `" + g_config.database + "` on " + g_config.host
-            : "SQLite file " + db.sqlite_path;
+        g_reload_commands.push_back(PluginGuards::ConsoleCommand(kCmdReload, &ConsoleReload));
+        g_reload_commands.push_back(PluginGuards::RconCommand(kCmdReload, &RconReload));
 
-        g_db.EnsureTable([where](bool ok, std::string err) {
-            if (ok)
-                Log::GetLog()->info("CreatureColors: table `{}` ready in {}.", g_config.table, where);
-            else
-                Log::GetLog()->error("CreatureColors: couldn't create table `{}` in {}: {} (tried again at the next template command)", g_config.table, where, err);
-            });
-
-        // Built locally: if anything here throws, these are destroyed (and so removed) before the catch runs.
-        std::vector<PluginGuards::Registration> registrations;
-        registrations.push_back(PluginGuards::ChatCommand(FString(g_config.cmd_set_region), &CmdSetRegion));
-        registrations.push_back(PluginGuards::ChatCommand(FString(g_config.cmd_save_template), &CmdSaveTemplate));
-        registrations.push_back(PluginGuards::ChatCommand(FString(g_config.cmd_apply_aoe), &CmdApplyAoe));
-        registrations.push_back(PluginGuards::ChatCommand(FString(g_config.cmd_confirm_yes), &CmdConfirmYes));
-        registrations.push_back(PluginGuards::ChatCommand(FString(g_config.cmd_confirm_no), &CmdConfirmNo));
-        registrations.push_back(PluginGuards::ChatCommand(FString(g_config.cmd_list_templates), &CmdListTemplates));
-        registrations.push_back(PluginGuards::ChatCommand(FString(g_config.cmd_delete_template), &CmdDeleteTemplate));
-        registrations.push_back(PluginGuards::TickCallback(kTickCallbackId, &OnTick));
-        g_registrations = std::move(registrations);
-
-        Log::GetLog()->info("CreatureColors: loaded.");
-        g_db_started = true;
+        Config config;
+        std::string error;
+        if (!LoadConfig(PluginDir() + "/config.json", config, error))
+        {
+            Log::GetLog()->error("CreatureColors: {} - plugin not started. Fix config.json and run {}.", error, kCmdReload);
+            return;
+        }
+        StartPlugin(std::move(config));
     }
     catch (...)
     {
-        g_db.Stop();
+        g_reload_commands.clear();
         throw;
     }
 }
@@ -850,10 +992,10 @@ extern "C" __declspec(dllexport) void Plugin_Init()
 
 extern "C" __declspec(dllexport) void Plugin_Unload()
 {
-    if (!g_db_started)
-        return;
-
-    g_registrations.clear(); // removes the chat commands and the tick callback first
+    // The commands and the tick callback go first.
+    g_reload_commands.clear();
+    g_chat_commands.clear();
+    g_tick = PluginGuards::Registration();
     g_db.Stop();
 
     g_pending.clear();

@@ -35,9 +35,16 @@ Valid color IDs are 1-100 and 128-254. Regions a species doesn't use (including 
 Each build assembles a ready-to-copy folder at `out\CreatureColors\` containing `CreatureColors.dll`, `CreatureColors.pdb`, `PluginInfo.json`, `config.json`, `config.commented.json`, `THIRD-PARTY-NOTICES.md` and `LICENSE-LGPL-2.1.txt`. Keep the notice file(s) with the DLL
 when redistributing the plugin. Copy that folder to `ShooterGame\Binaries\Win64\ArkApi\Plugins\`, then fill in your MariaDB credentials in `config.json`. The plugin reads `config.json`, which has no comments; `config.commented.json` is an annotated copy that explains each setting.
 
-Storage is chosen by `UseMysql`: `true` uses the MariaDB server in `Mysql` (create the database and grant the user access first); `false` uses a local SQLite file, `database\creaturecolors.db` inside the plugin folder by default, with nothing to set up. Either way the plugin creates its table on load. The plugin reads configuration when it loads. Apply changes with a plugin reload or server restart.
+Storage is chosen by `UseMysql`: `true` uses the MariaDB server in `Mysql` (create the database and grant the user access first); `false` uses a local SQLite file, `database\creaturecolors.db` inside the plugin folder by default, with nothing to set up. Either way the plugin creates its table on load.
 
 Running a decay plugin with MariaDB? `docs/decay-cleanup.md` has an optional database trigger that deletes a player's templates when they decay.
+
+**`CreatureColors.Reload`** (admin console as `cheat CreatureColors.Reload`, or RCON) applies a changed `config.json` without a restart:
+
+- Everything is applied at once, also the chat command names and the database settings.
+- If the file has a mistake, nothing changes and the reply shows the error.
+- If the plugin didn't start because of a mistake in `config.json`, fix the file and reload to start it.
+- With changed database settings, a reload while a template request is running is refused; try again a few seconds later. An open overwrite prompt is dropped. The log says whether the new database can be used.
 
 Grant the permission named in `Permission` (set to `Patrons`) to the group(s) that should be able to color. `Permission` can also be a list, such as `["Patrons", "VIP"]`; having any one of them is enough. Only the player's own groups are checked, not tribe groups.
 

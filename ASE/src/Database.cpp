@@ -54,6 +54,12 @@ void Database::Pump()
     }
 }
 
+bool Database::Idle()
+{
+    std::lock_guard<std::mutex> lock(work_mutex_);
+    return work_.empty() && !running_;
+}
+
 void Database::Enqueue(Work work)
 {
     {
@@ -89,11 +95,13 @@ void Database::WorkerLoop()
         Work job;
         {
             std::unique_lock<std::mutex> lock(work_mutex_);
+            running_ = false;
             work_cv_.wait(lock, [this] { return stopping_ || !work_.empty(); });
             if (work_.empty())
                 break; // stop requested and the queue is drained
             job = std::move(work_.front());
             work_.pop_front();
+            running_ = true;
         }
 
         try

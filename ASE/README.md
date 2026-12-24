@@ -38,6 +38,13 @@ Storage is chosen by `UseMysql`: `true` uses the MariaDB server in `Mysql` (crea
 
 Running a decay plugin with MariaDB? `docs/decay-cleanup.md` has an optional database trigger that deletes a player's templates when they decay.
 
+**`CreatureColors.Reload`** (admin console as `cheat CreatureColors.Reload`, or RCON) applies a changed `config.json` without a restart:
+
+- Everything is applied at once, also the chat command names and the database settings.
+- If the file has a mistake, nothing changes and the reply shows the error.
+- If the plugin didn't start because of a mistake in `config.json`, fix the file and reload to start it.
+- With changed database settings, a reload while a template request is running is refused; try again a few seconds later. An open overwrite prompt is dropped. The log says whether the new database can be used.
+
 Grant the permission named in `Permission` (set to `Patrons`) to the group(s) that should be able to color. `Permission` can also be a list, such as `["Patrons", "VIP"]`; having any one of them is enough. Only the player's own groups are checked, not tribe groups. On ASE the Permissions plugin reports a tribe's groups as the player's own, so the plugin leaves out any group the player's tribe is in; don't add tribes to the group that holds this permission.
 
 ## Things to verify on a test server first

@@ -110,6 +110,7 @@ folder's README and `docs/`; `STATUS.md` has the test results for both versions.
 [Download](https://github.com/bushome/CreatureColors/releases/tag/v1.4). ASA and ASE. Existing configs and databases keep working.
 
 - If the database is down at the start, the table is created at a later template command instead of needing a restart.
+- `CreatureColors.Reload` (admin console and RCON) applies a changed `config.json` without a restart.
 
 ## Development
 

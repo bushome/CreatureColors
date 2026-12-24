@@ -31,6 +31,8 @@ struct DbSettings
 
     // Both engines
     std::string table;
+
+    bool operator==(const DbSettings&) const = default;
 };
 
 struct ColorTemplate
@@ -96,6 +98,9 @@ public:
     // Call from the game thread (OnTick). Runs completed-request callbacks.
     void Pump();
 
+    // True when no request is queued or running, so Stop() returns at once.
+    bool Idle();
+
     // Creates the table if it is missing. When that fails, it is tried again before every later request until it
     // works; `done` is then called a second time.
     void EnsureTable(std::function<void(bool ok, std::string error)> done);
@@ -136,6 +141,7 @@ private:
     std::condition_variable work_cv_;
     std::deque<Work> work_;
     bool stopping_ = true;
+    bool running_ = false; // the worker is busy with a request
 
     // Only used by the worker.
     bool table_ready_ = false;
