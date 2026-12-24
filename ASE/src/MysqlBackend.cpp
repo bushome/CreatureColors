@@ -131,13 +131,13 @@ namespace
             mysql_library_init(0, nullptr, nullptr);
         }
 
-        bool EnsureTable(std::string& error) override
+        TableResult EnsureTable(std::string& error) override
         {
             Connection conn(s_);
             if (!conn)
             {
                 error = conn.error;
-                return false;
+                return TableResult::Unreachable;
             }
 
             const std::string sql =
@@ -161,9 +161,9 @@ namespace
             if (mysql_real_query(conn.handle, sql.c_str(), static_cast<unsigned long>(sql.size())) != 0)
             {
                 error = mysql_error(conn.handle);
-                return false;
+                return TableResult::Refused;
             }
-            return true;
+            return TableResult::Ready;
         }
 
         InsertResult InsertIfAbsent(uint64_t steam_id, const std::string& name,

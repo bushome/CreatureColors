@@ -818,7 +818,7 @@ static void InitPlugin()
             if (ok)
                 Log::GetLog()->info("CreatureColors: table `{}` ready in {}.", g_config.table, where);
             else
-                Log::GetLog()->error("CreatureColors: couldn't create table `{}` in {}: {}", g_config.table, where, err);
+                Log::GetLog()->error("CreatureColors: couldn't create table `{}` in {}: {} (tried again at the next template command)", g_config.table, where, err);
             });
 
         // Built locally: if anything here throws, these are destroyed (and so removed) before the catch runs.

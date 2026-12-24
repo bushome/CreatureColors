@@ -93,13 +93,13 @@ namespace
     public:
         explicit SqliteBackend(const DbSettings& s) : s_(s) {}
 
-        bool EnsureTable(std::string& error) override
+        TableResult EnsureTable(std::string& error) override
         {
             Db db(s_.sqlite_path);
             if (!db)
             {
                 error = db.error;
-                return false;
+                return TableResult::Unreachable;
             }
 
             // template_name is case-insensitive, matching the MariaDB table's collation.
@@ -124,9 +124,9 @@ namespace
             {
                 error = msg ? msg : sqlite3_errmsg(db.handle);
                 sqlite3_free(msg);
-                return false;
+                return TableResult::Refused;
             }
-            return true;
+            return TableResult::Ready;
         }
 
         InsertResult InsertIfAbsent(const std::string& eos_id, const std::string& name,

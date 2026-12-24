@@ -12,6 +12,8 @@ void Database::Start(const DbSettings& settings)
         throw std::logic_error("CreatureColors database worker is already running");
 
     auto backend = settings.use_mysql ? MakeMysqlBackend(settings) : MakeSqliteBackend(settings);
+    table_ready_ = false;
+    table_done_ = nullptr;
     worker_ = std::jthread(&Database::WorkerLoop, this);
     backend_ = std::move(backend);
     stopping_ = false;
@@ -63,6 +65,23 @@ void Database::Enqueue(Work work)
     work_cv_.notify_one();
 }
 
+// The table was not there or could not be checked at the start: tries again. False when the storage still can't be
+// reached, so the caller does not have to wait for a second timeout.
+bool Database::RetryTable(std::string& error)
+{
+    const TableResult result = backend_->EnsureTable(error);
+    if (result == TableResult::Ready)
+    {
+        table_ready_ = true;
+        if (table_done_)
+        {
+            std::lock_guard<std::mutex> lock(done_mutex_);
+            done_.push_back([done = table_done_] { done(true, std::string()); });
+        }
+    }
+    return result != TableResult::Unreachable;
+}
+
 void Database::WorkerLoop()
 {
     for (;;)
@@ -82,7 +101,11 @@ void Database::WorkerLoop()
             Continuation cont;
             try
             {
-                cont = job.run();
+                std::string error;
+                if (job.needs_table && !table_ready_ && !RetryTable(error))
+                    cont = [failed = std::move(job.failed), error] { failed(error); };
+                else
+                    cont = job.run();
             }
             catch (const std::exception& error)
             {
@@ -112,10 +135,12 @@ void Database::WorkerLoop()
 void Database::EnsureTable(std::function<void(bool, std::string)> done)
 {
     Enqueue({[this, done]() -> Continuation {
+        table_done_ = done;
         std::string error;
-        const bool ok = backend_->EnsureTable(error);
+        const bool ok = backend_->EnsureTable(error) == TableResult::Ready;
+        table_ready_ = ok;
         return [done, ok, error] { done(ok, error); };
-    }, [done](std::string error) { done(false, std::move(error)); }});
+    }, [done](std::string error) { done(false, std::move(error)); }, false});
 }
 
 void Database::InsertIfAbsent(const std::string& eos_id, const std::string& name, const ColorTemplate& tpl,

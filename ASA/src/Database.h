@@ -53,13 +53,20 @@ enum class InsertResult
     Error
 };
 
+enum class TableResult
+{
+    Ready,
+    Unreachable, // the storage could not be opened; other work would fail the same way
+    Refused      // opened, but the table could not be created (an existing table may still work)
+};
+
 // One storage engine. Every call opens its own connection and closes it before returning,
 // so nothing stays open while the plugin is idle. Only ever called from the worker thread.
 class IBackend
 {
 public:
     virtual ~IBackend() = default;
-    virtual bool EnsureTable(std::string& error) = 0;
+    virtual TableResult EnsureTable(std::string& error) = 0;
     virtual InsertResult InsertIfAbsent(const std::string& eos_id, const std::string& name,
                                         const ColorTemplate& tpl, std::string& error) = 0;
     virtual bool Upsert(const std::string& eos_id, const std::string& name,
@@ -89,6 +96,8 @@ public:
     // Call from the game thread (OnTick). Runs completed-request callbacks.
     void Pump();
 
+    // Creates the table if it is missing. When that fails, it is tried again before every later request until it
+    // works; `done` is then called a second time.
     void EnsureTable(std::function<void(bool ok, std::string error)> done);
 
     // Inserts only if (owner, name) doesn't exist yet. AlreadyExists means nothing was written.
@@ -114,10 +123,12 @@ private:
     {
         std::function<Continuation()> run;
         std::function<void(std::string)> failed;
+        bool needs_table = true;
     };
 
     void Enqueue(Work work);
     void WorkerLoop();
+    bool RetryTable(std::string& error);
 
     std::unique_ptr<IBackend> backend_;
     std::jthread worker_; // Stop() joins it; destruction joins it too, as a backstop
@@ -125,6 +136,10 @@ private:
     std::condition_variable work_cv_;
     std::deque<Work> work_;
     bool stopping_ = true;
+
+    // Only used by the worker.
+    bool table_ready_ = false;
+    std::function<void(bool, std::string)> table_done_;
 
     std::mutex done_mutex_;
     std::deque<Continuation> done_;
