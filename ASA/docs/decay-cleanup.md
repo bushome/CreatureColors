@@ -90,6 +90,9 @@ character's row in the decay table by hand, and confirm the template row is gone
 - **The trigger lives on the decay plugin's table.** If that plugin ever drops and recreates its table
   (some do on updates or wipes), the trigger is lost with it. Re-run `SHOW TRIGGERS` after updating the
   decay plugin.
+- **"Illegal mix of collations":** the two tables compare text differently, and the decay plugin's own update fails
+  with the trigger. Name the template table's collation in the comparison, e.g.
+  ``WHERE `eos_id` = NEW.`<eos_column>` COLLATE utf8mb4_unicode_ci``.
 - **It fires on every delete from that table**, including manual deletes and full wipes. A wipe of the decay
   table would clear every matching template too, which is usually what you want on a wipe.
 - **To remove it:**
